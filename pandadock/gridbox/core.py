@@ -168,33 +168,98 @@ class ManualGridBoxGenerator(GridBoxGenerator):
 class ResidueBasedGridBoxGenerator(GridBoxGenerator):
     """Generate grid box based on specified residues"""
 
+    @staticmethod
+    def _parse_residue_spec(residue_spec: str) -> Tuple[Optional[str], Optional[str], int]:
+        """
+        Parse flexible human residue specifications into ``(chain_id, resname, res_num)``.
+
+        Accepted examples:
+          - ``A:123``
+          - ``A:ASN:265``
+          - ``A:ASN265``
+          - ``ASN265`` / ``ASN 265``
+          - ``A:ASN-265`` / ``A 265``
+          - ``265``
+        """
+        import re
+
+        raw = (residue_spec or "").strip()
+        if not raw:
+            raise ValueError("Empty residue specification")
+
+        # Pattern 1: chain + separator + optional resname + number  (e.g. A:ASN265, A:ASN:265, A:265, A 265)
+        m = re.match(r"^([A-Za-z0-9])\s*[:/\-\s]\s*(?:([A-Za-z]{1,3})\s*[:/\-\s]?)?\s*(-?\d+)[A-Za-z]?$", raw)
+        if m:
+            chain_id = m.group(1).upper()
+            resname = m.group(2).upper() if m.group(2) else None
+            return chain_id, resname, int(m.group(3))
+
+        # Pattern 2: optional resname + number without chain (e.g. ASN265, ASN 265, 265)
+        m2 = re.match(r"^(?:([A-Za-z]{1,3})\s*[:/\-\s]?)?(-?\d+)[A-Za-z]?$", raw)
+        if m2:
+            resname = m2.group(1).upper() if m2.group(1) else None
+            return None, resname, int(m2.group(2))
+
+        raise ValueError(f"Unrecognized residue format '{residue_spec}' (expected e.g. A:265, A:ASN265, or A:ASN:265)")
+
     def generate(self, receptor_file: str, residues: List[str],
                  padding: float = 5.0, spacing: float = 0.375, **kwargs) -> List[GridBox]:
         """Generate grid box from residue specifications"""
 
         structure = self._parse_receptor(receptor_file)
+        model0 = structure[0]
+        all_chains = list(model0.get_chains())
         selected_residues = []
 
         for residue_spec in residues:
-            # Parse residue specification (e.g., "A:123", "B:67")
             try:
-                if ':' in residue_spec:
-                    chain_id, res_num = residue_spec.split(':')
-                    res_num = int(res_num)
+                chain_id, resname, res_num = self._parse_residue_spec(residue_spec)
+                found = None
+                if chain_id is not None:
+                    # Try exact chain id, then case-insensitive match
+                    chain = None
+                    if chain_id in model0:
+                        chain = model0[chain_id]
+                    else:
+                        for c in all_chains:
+                            if c.id.strip().upper() == chain_id:
+                                chain = c
+                                break
+                    if chain is None:
+                        raise KeyError(f"chain '{chain_id}' not found")
+                    if res_num in chain:
+                        found = chain[res_num]
+                    else:
+                        # Fallback: scan polymer residues in that chain by sequence number
+                        for res in chain:
+                            if res.id[0] == " " and int(res.id[1]) == res_num:
+                                found = res
+                                break
                 else:
-                    # Assume single chain
-                    chain_id = list(structure[0].get_chains())[0].id
-                    res_num = int(residue_spec)
+                    # Search all chains, preferring a residue matching resname if given
+                    for c in all_chains:
+                        for res in c:
+                            if res.id[0] == " " and int(res.id[1]) == res_num:
+                                if resname is None or res.get_resname().strip().upper() == resname:
+                                    found = res
+                                    break
+                        if found is not None:
+                            break
+                    if found is None and resname is not None:
+                        for c in all_chains:
+                            if res_num in c:
+                                found = c[res_num]
+                                break
 
-                chain = structure[0][chain_id]
-                residue = chain[res_num]
-                selected_residues.append(residue)
+                if found is None:
+                    raise KeyError(f"residue {res_num} not found")
+                selected_residues.append(found)
 
             except (ValueError, KeyError) as e:
                 self.logger.warning(f"Could not find residue {residue_spec}: {e}")
 
         if not selected_residues:
-            raise ValueError("No valid residues found")
+            raise ValueError(f"No valid residues found for: {', '.join(residues)}")
 
         # Get all atoms from selected residues
         atoms = []

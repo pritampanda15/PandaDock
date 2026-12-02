@@ -1490,8 +1490,8 @@ input:focus, select:focus, textarea:focus {
         </div>
 
         <div class="viewer-hud-bottom">
-          <button class="vbtn active" data-rstyle="pocket" onclick="setReceptorStyle('pocket')" title="Binding Pocket view">Pocket</button>
-          <button class="vbtn" data-rstyle="cartoon" onclick="setReceptorStyle('cartoon')">Cartoon</button>
+          <button class="vbtn" data-rstyle="pocket" onclick="setReceptorStyle('pocket')" title="Binding Pocket view">Pocket</button>
+          <button class="vbtn active" data-rstyle="cartoon" onclick="setReceptorStyle('cartoon')">Cartoon</button>
           <button class="vbtn" data-rstyle="surface" onclick="setReceptorStyle('surface')">Surface</button>
           <button class="vbtn" data-rstyle="sticks" onclick="setReceptorStyle('sticks')">Sticks</button>
           <span class="vsep"></span>
@@ -2033,7 +2033,7 @@ const state = {
   eventSource: null,
   viewer: null,
   ligViewer: null,
-  receptorStyle: "pocket",
+  receptorStyle: "cartoon",
   showReceptor: true,
   showLigand: true,
   ligPipOpen: false,
@@ -2376,6 +2376,12 @@ function applyViewerStyles(isCombinedComplex = false) {
       // Metals & waters on model 0
       state.viewer.addStyle({ model: mm.rec, elem: ["ZN", "MG", "FE", "MN", "CU", "CA", "CO", "NI"] }, { sphere: { scale: 0.52, color: "#9333EA" } });
       state.viewer.addStyle({ model: mm.rec, resn: ["HOH", "WAT"] }, { sphere: { scale: 0.22, color: "#38BDF8", opacity: 0.72 } });
+      // When 3D residue picking is active in Cartoon/Surface/Pocket mode, expose subtle C-alpha hit targets so clicks register directly on the ribbon
+      if (state.pickingResidues && st !== "sticks") {
+        state.viewer.addStyle({ model: mm.rec, hetflag: false, atom: "CA" }, {
+          sphere: { radius: 0.9, opacity: 0.01 },
+        });
+      }
     }
   }
 
@@ -2609,12 +2615,13 @@ function focusPLInteraction(id) {
   const it = state.plAnalysis.interactions.find((x) => x.id === id);
   if (!it) return;
   highlightPLInteraction(id);
-  const mid = {
-    x: (it.from.x + it.to.x) / 2,
-    y: (it.from.y + it.to.y) / 2,
-    z: (it.from.z + it.to.z) / 2,
-  };
-  state.viewer.center(mid, 250);
+  // 3Dmol viewer.center() takes an atom selection spec (never raw {x,y,z} coords!)
+  if (it.res && it.res.chain != null && it.res.resi != null) {
+    state.viewer.center({ chain: it.res.chain, resi: it.res.resi }, 250);
+  } else if (state._modelMap && state._modelMap.lig >= 0) {
+    state.viewer.center({ model: state._modelMap.lig }, 250);
+  }
+  state.viewer.render();
 }
 
 function resetPandaLensLabels() {
@@ -2896,7 +2903,8 @@ function bindResidueClickHandler() {
       const isCombined = !!(state.loadedRecText && !state.loadedLigText);
       applyViewerStyles(isCombined);
       if (state.selectedResidues.length > 0) {
-        fitBoxToResidues();
+        // Keep the user's current camera angle steady while picking residues!
+        fitBoxToResidues({ keepCamera: true });
       }
     });
   } else {
@@ -2914,7 +2922,8 @@ function toggleResiduePicking() {
     b2.style.background = state.pickingResidues ? "var(--accent)" : "";
     b2.style.color = state.pickingResidues ? "#FFFFFF" : "";
   }
-  bindResidueClickHandler();
+  const isCombined = !!(state.loadedRecText && !state.loadedLigText);
+  applyViewerStyles(isCombined);
   showToast(state.pickingResidues ? "Click any protein residue in 3D to define the binding site" : "Residue picking paused");
 }
 
@@ -3029,12 +3038,12 @@ async function autoGrid(mode) {
   }
 }
 
-async function fitBoxToResidues() {
+async function fitBoxToResidues(opts = {}) {
   const rec = _activeReceptorForGrid();
   if (!rec) { showToast("Load a protein PDB first"); return; }
   const manual = (document.getElementById("in-res-manual").value || "").split(",").map(s => s.trim()).filter(Boolean);
   const resList = manual.length ? manual : state.selectedResidues.map(r => r.spec);
-  if (!resList.length) { showToast("Click residues in 3D or enter e.g. A:145, A:166"); return; }
+  if (!resList.length) { showToast("Click residues in 3D or enter e.g. A:145, A:ASN265"); return; }
   const res = await fetch("/api/gridbox", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -3052,12 +3061,12 @@ async function fitBoxToResidues() {
   }
   const data = await res.json();
   if (data.boxes && data.boxes.length) {
-    applyBoxToInputs(data.boxes[0]);
+    applyBoxToInputs(data.boxes[0], { keepCamera: !!opts.keepCamera });
     showToast(`Box centered on ${resList.length} residue(s)`);
   }
 }
 
-function applyBoxToInputs(b) {
+function applyBoxToInputs(b, opts = {}) {
   document.getElementById("in-cx").value = Number(b.center[0]).toFixed(3);
   document.getElementById("in-cy").value = Number(b.center[1]).toFixed(3);
   document.getElementById("in-cz").value = Number(b.center[2]).toFixed(3);
@@ -3067,12 +3076,10 @@ function applyBoxToInputs(b) {
   state.showBox = true;
   document.getElementById("btn-gridbox").classList.add("active");
   redrawBoxOnly();
-  if (state.viewer) {
-    state.viewer.zoomTo({ model: 0 }, 350);
-    setTimeout(() => {
-      state.viewer.center({ x: b.center[0], y: b.center[1], z: b.center[2] }, 300);
-      state.viewer.render();
-    }, 360);
+  // Never pass raw {x,y,z} to 3Dmol viewer.center() (which expects an AtomSelectionSpec and
+  // flies the camera off to (0,0,0)!). Only gently re-frame when not actively picking residues.
+  if (state.viewer && !opts.keepCamera) {
+    state.viewer.render();
   }
 }
 
@@ -3326,6 +3333,9 @@ async function previewInputStructures() {
   state.isInputPreview = true;
   state.showReceptor = true;
   state.showLigand = true;
+  // Default to crisp Cartoon when loading a PDB for input/setup preview
+  state.receptorStyle = "cartoon";
+  document.querySelectorAll(".vbtn[data-rstyle]").forEach(b => b.classList.toggle("active", b.dataset.rstyle === "cartoon"));
   document.getElementById("btn-vis-rec").classList.add("active");
   document.getElementById("btn-vis-lig").classList.add("active");
   document.getElementById("pose-drawer").style.display = "none";
@@ -3485,6 +3495,9 @@ async function loadRun3DPose(run, poseIdx) {
   state.isInputPreview = false;
   state.showReceptor = true;
   state.showLigand = true;
+  // Switch to Binding Pocket mode when inspecting a completed docked pose
+  state.receptorStyle = "pocket";
+  document.querySelectorAll(".vbtn[data-rstyle]").forEach(b => b.classList.toggle("active", b.dataset.rstyle === "pocket"));
   document.getElementById("btn-vis-rec").classList.add("active");
   document.getElementById("btn-vis-lig").classList.add("active");
   if (state.ligPipOpen && !state._userPinnedPip) {

@@ -206,6 +206,21 @@ def test_gui_prepare_and_autogrid_endpoints(tmp_path):
     assert r_res.status_code == 200
     assert r_res.json()["boxes"][0]["method"] == "residues"
 
+    # Flexible residue formats: A:CYS145, CYS145, A:145, 145; invalid returns clean 400 (never 500)
+    for spec in ("A:CYS145", "CYS145", "A:145", "145"):
+        r_fmt = client.post(
+            "/api/gridbox",
+            json={"receptor_path": str(rec), "mode": "residues", "residues": [spec], "padding": 5.0},
+        )
+        assert r_fmt.status_code == 200, f"Failed for residue format {spec}: {r_fmt.text}"
+        assert r_fmt.json()["boxes"][0]["method"] == "residues"
+
+    r_bad = client.post(
+        "/api/gridbox",
+        json={"receptor_path": str(rec), "mode": "residues", "residues": ["A:ASN99999"], "padding": 5.0},
+    )
+    assert r_bad.status_code == 400
+
 
 def test_maestro_style_cocrystal_ligand_exclusion(tmp_path):
     from pandadock.gui.server import _strip_het_ligands_from_pdb

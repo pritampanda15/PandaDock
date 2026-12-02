@@ -1786,21 +1786,15 @@ def create_app(workspace_dir: Optional[str] = None) -> FastAPI:
 
         elif mode == "residues":
             if not req.residues:
-                raise HTTPException(status_code=400, detail="Select or enter at least one residue (e.g. A:145)")
+                raise HTTPException(status_code=400, detail="Select or enter at least one residue (e.g. A:145 or A:ASN265)")
             from ..gridbox.core import ResidueBasedGridBoxGenerator
 
-            # Normalize specs like "A:CYS:145" -> "A:145" for ResidueBasedGridBoxGenerator
-            norm_res = []
-            for r in req.residues:
-                parts = [p.strip() for p in r.split(":") if p.strip()]
-                if len(parts) >= 3:
-                    norm_res.append(f"{parts[0]}:{parts[-1]}")
-                elif len(parts) == 2:
-                    norm_res.append(f"{parts[0]}:{parts[1]}")
-                elif len(parts) == 1:
-                    norm_res.append(f"A:{parts[0]}")
+            norm_res = [r.strip() for r in req.residues if r and r.strip()]
             gen = ResidueBasedGridBoxGenerator()
-            gbs = gen.generate(str(rp), residues=norm_res, padding=req.padding)
+            try:
+                gbs = gen.generate(str(rp), residues=norm_res, padding=req.padding)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
             if not gbs:
                 raise HTTPException(status_code=400, detail=f"None of the specified residues were found: {', '.join(norm_res)}")
             for gb in gbs:
