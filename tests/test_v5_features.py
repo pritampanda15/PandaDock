@@ -356,7 +356,7 @@ def test_v5_cli_commands_help_and_version():
     from pandadock import __version__
     from pandadock.docking_cli import main
 
-    assert __version__ == "5.0.0"
+    assert __version__.startswith("5.")
     runner = CliRunner()
     for sub in ("dock", "series", "covalent", "validate-poses", "calibrate", "to-md"):
         res = runner.invoke(main, [sub, "--help"])

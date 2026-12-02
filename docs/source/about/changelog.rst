@@ -1,6 +1,15 @@
 Changelog
 =========
 
+Version 5.0.1 (2026)
+--------------------
+
+**Bug Fixes & Studio UX Polish:**
+
+* **Flexible Residue Gridbox Parsing**: ``ResidueBasedGridBoxGenerator`` and ``/api/gridbox`` now accept all common residue formats (``A:ASN265``, ``A:ASN:265``, ``A:265``, ``ASN265``, ``ASN 265``, ``265``) and return clean HTTP 400 errors for missing residues instead of HTTP 500 tracebacks.
+* **3D Residue Picking Camera Stability**: Fixed a 3Dmol.js ``viewer.center({x, y, z})`` bug that caused the camera to jump off-frame when picking or fitting residues; added direct click hit-targets on Cartoon ribbons.
+* **Cartoon Default on PDB Load**: Newly loaded receptor PDBs in PandaDock Studio now default to vivid **Cartoon** representation (switching automatically to **Binding Pocket** mode when inspecting completed docked poses).
+
 Version 5.0.0 (2026)
 --------------------
 

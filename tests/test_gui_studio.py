@@ -68,7 +68,9 @@ def test_gui_health_index_logo_and_runs(tmp_path):
     r_h = client.get("/api/health")
     assert r_h.status_code == 200
     assert r_h.json()["status"] == "ok"
-    assert r_h.json()["version"] == "5.0.0"
+    from pandadock import __version__
+
+    assert r_h.json()["version"] == __version__
 
     r_logo = client.get("/api/logo.png")
     assert r_logo.status_code == 200
